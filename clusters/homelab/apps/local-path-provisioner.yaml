@@ -1,0 +1,40 @@
+---
+# Vendored chart: platform/local-path-provisioner/chart (rancher/local-path-provisioner v0.0.37).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: local-path-provisioner
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: local-path-storage
+  sources:
+    - repoURL: https://github.com/aznwu/homelab-platform.git
+      targetRevision: main
+      path: platform/local-path-provisioner/chart
+      helm:
+        releaseName: local-path-provisioner
+        valueFiles:
+          - $values/platform/local-path-provisioner/values.yaml
+    - repoURL: https://github.com/aznwu/homelab-platform.git
+      targetRevision: main
+      ref: values
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+      - SkipDryRunOnMissingResource=true
+    # On a fresh cluster, apps that depend on another app's CRDs retry until they exist.
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

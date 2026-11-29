@@ -1,0 +1,40 @@
+---
+# Argo CD (chart argo-cd, app v3.6). Installed once by scripts/bootstrap-argocd.sh,
+# then managed by itself through clusters/homelab/apps/argocd.yaml.
+global:
+  domain: argocd.lab
+
+configs:
+  params:
+    # TLS is terminated at Traefik; argocd-server speaks plain HTTP inside the cluster.
+    server.insecure: true
+
+# Not needed: no SSO (local admin) and no notification channels yet.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: homelab-ca
+    tls: true
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+controller:
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+repoServer:
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true

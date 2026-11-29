@@ -1,0 +1,21 @@
+---
+# Parent "app of apps". Applied once by scripts/bootstrap-argocd.sh; after that every
+# change to clusters/homelab/apps/ on main is applied automatically.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: homelab-root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/aznwu/homelab-platform.git
+    targetRevision: main
+    path: clusters/homelab/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

@@ -8,6 +8,8 @@ spec:
   selfSigned: {}
 ---
 # 2) Homelab root CA (10 years). Its key lives only in the cluster (secret homelab-root-ca).
+#    Name constraints (critical): it can only sign names under .lab, so even if the key
+#    leaked, a machine that trusts this CA would not accept it for any real website.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -25,6 +27,11 @@ spec:
   privateKey:
     algorithm: ECDSA
     size: 256
+  nameConstraints:
+    critical: true
+    permitted:
+      dnsDomains:
+        - lab
   issuerRef:
     name: selfsigned-bootstrap
     kind: ClusterIssuer

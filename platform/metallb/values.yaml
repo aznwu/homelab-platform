@@ -11,7 +11,11 @@ speaker:
 crds:
   enabled: true
 
-# ServiceMonitors are switched on once Prometheus is installed (Phase 4).
+# Metrics are served over HTTPS with token auth; rbacPrometheus grants the
+# kube-prometheus-stack Prometheus service account read access.
 prometheus:
+  rbacPrometheus: true
+  serviceAccount: kube-prometheus-stack-prometheus
+  namespace: monitoring
   serviceMonitor:
-    enabled: false
+    enabled: true

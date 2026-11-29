@@ -7,6 +7,7 @@ exclude_paths:
   - .github/
   - collections/
   - platform/
+  - clusters/
   - scripts/
 
 # Every task must be safe to run twice (CI enforces idempotence too).
