@@ -1,0 +1,20 @@
+---
+# Overrides for RKE2's bundled Traefik (chart rke2-traefik, upstream traefik 40.1.0).
+# RKE2 runs Traefik as a ClusterIP service on hostPorts 80/443, so the default
+# "publishedService" has no external address and every Ingress shows an empty ADDRESS.
+# Argo CD then reports those Ingresses (and their apps) as Progressing forever.
+# Publishing the node IP fixes both `kubectl get ingress` and Argo CD health.
+# Changing this makes RKE2's helm-controller roll Traefik (a few seconds of downtime).
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    providers:
+      kubernetesIngress:
+        publishedService:
+          enabled: false
+        ingressEndpoint:
+          ip: 192.168.2.20
