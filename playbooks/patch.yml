@@ -1,0 +1,52 @@
+---
+# Rolling OS patching for the cluster: one node at a time, workers first, then the server.
+#   ansible-playbook playbooks/patch.yml                 # patch everything that needs it
+#   ansible-playbook playbooks/patch.yml --limit mac2    # one node
+#   ansible-playbook playbooks/patch.yml --check         # report pending updates only
+# Any failure stops the whole run and leaves that node cordoned for inspection.
+# RKE2 itself is never upgraded here: its repos are disabled outside the rke2 role.
+
+- name: Preflight - every node must be Ready before patching starts
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    patch_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/homelab.yaml"
+  tasks:
+    - name: List node readiness
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig
+          - "{{ patch_kubeconfig }}"
+          - get
+          - nodes
+          - -o
+          - jsonpath={range .items[*]}{.metadata.name}={.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}
+      register: patch_preflight
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse to patch a cluster that already has a NotReady node
+      ansible.builtin.assert:
+        that: patch_preflight.stdout_lines | reject('match', '.*=True$') | list | length == 0
+        fail_msg: "Not all nodes are Ready - fix the cluster first: {{ patch_preflight.stdout_lines }}"
+        success_msg: "All nodes Ready: {{ patch_preflight.stdout_lines | join(', ') }}"
+
+- name: Patch RKE2 agents (workers) one at a time
+  hosts: rke2_agents
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: true
+  tasks:
+    - name: Patch this node
+      ansible.builtin.include_tasks: tasks/patch-node.yml
+
+- name: Patch RKE2 servers one at a time
+  hosts: rke2_servers
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: true
+  tasks:
+    - name: Patch this node
+      ansible.builtin.include_tasks: tasks/patch-node.yml

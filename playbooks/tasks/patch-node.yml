@@ -1,0 +1,144 @@
+---
+# Patch one cluster node: drain -> dnf update -> reboot if needed -> Ready -> uncordon.
+# kubectl runs on the admin workstation (flux), so it keeps working while the node reboots.
+
+- name: Set patch variables
+  ansible.builtin.set_fact:
+    patch_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/homelab.yaml"
+    patch_os_before: "{{ ansible_facts['distribution_version'] }} / {{ ansible_facts['kernel'] }}"
+
+- name: Make sure the dnf needs-restarting plugin is installed
+  ansible.builtin.dnf:
+    name: dnf-plugins-core
+    state: present
+
+- name: Check for available updates
+  ansible.builtin.command: dnf -q check-update
+  register: patch_check
+  changed_when: false
+  failed_when: patch_check.rc not in [0, 100]
+  check_mode: false
+
+- name: Check whether a reboot is already pending
+  ansible.builtin.command: dnf needs-restarting -r
+  register: patch_reboot_pending
+  changed_when: false
+  failed_when: patch_reboot_pending.rc not in [0, 1]
+  check_mode: false
+
+- name: Decide whether this node needs patching
+  ansible.builtin.set_fact:
+    patch_updates_available: "{{ patch_check.rc == 100 }}"
+    patch_needed: "{{ patch_check.rc == 100 or patch_reboot_pending.rc == 1 }}"
+
+- name: Report pending work
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: updates available={{ patch_updates_available }},
+      reboot pending={{ patch_reboot_pending.rc == 1 }}
+      -> {{ 'PATCHING' if patch_needed | bool else 'nothing to do, skipping' }}
+
+- name: Patch the node
+  when:
+    - patch_needed | bool
+    - not ansible_check_mode
+  block:
+    - name: Drain node (DaemonSet pods stay; pods on local volumes wait for the node to return)
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig
+          - "{{ patch_kubeconfig }}"
+          - drain
+          - "{{ inventory_hostname }}"
+          - --ignore-daemonsets
+          - --delete-emptydir-data
+          - --timeout=10m
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+    # state: latest is the point of a patch run (package-latest is fine here).
+    - name: Apply all updates (RKE2 excluded - its repos are disabled)  # noqa: package-latest
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+        update_cache: true
+      register: patch_dnf
+
+    - name: Check whether the updates need a reboot
+      ansible.builtin.command: dnf needs-restarting -r
+      register: patch_reboot_needed
+      changed_when: false
+      failed_when: patch_reboot_needed.rc not in [0, 1]
+
+    - name: Reboot (only if needs-restarting says so)
+      ansible.builtin.reboot:
+        msg: "Rebooting for OS updates (ansible playbooks/patch.yml)"
+        reboot_timeout: 1200
+        post_reboot_delay: 30
+      when: patch_reboot_needed.rc == 1
+
+    - name: Wait for the node to be Ready in Kubernetes
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig
+          - "{{ patch_kubeconfig }}"
+          - get
+          - node
+          - "{{ inventory_hostname }}"
+          - -o
+          - jsonpath={.status.conditions[?(@.type=="Ready")].status}
+      delegate_to: localhost
+      become: false
+      register: patch_ready
+      # The API is unreachable while the server reboots; keep retrying until it answers Ready.
+      until: patch_ready.rc == 0 and patch_ready.stdout == 'True'
+      retries: 90
+      delay: 10
+      changed_when: false
+
+    - name: Uncordon node
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig
+          - "{{ patch_kubeconfig }}"
+          - uncordon
+          - "{{ inventory_hostname }}"
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+    - name: Wait until no pods are Pending (evicted pods rescheduled) before the next node
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig
+          - "{{ patch_kubeconfig }}"
+          - get
+          - pods
+          - --all-namespaces
+          - --field-selector=status.phase=Pending
+          - -o
+          - name
+      delegate_to: localhost
+      become: false
+      register: patch_pending
+      until: patch_pending.rc == 0 and patch_pending.stdout | trim | length == 0
+      retries: 60
+      delay: 10
+      changed_when: false
+
+    - name: Refresh facts after patching
+      ansible.builtin.setup:
+        gather_subset: [min]
+
+    - name: Patch summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: {{ patch_os_before }}
+          -> {{ ansible_facts['distribution_version'] }} / {{ ansible_facts['kernel'] }};
+          packages changed={{ patch_dnf.changed }},
+          rebooted={{ patch_reboot_needed.rc == 1 }}

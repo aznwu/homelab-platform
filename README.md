@@ -19,7 +19,7 @@ A small Kubernetes platform on two 2013 Mac Pros, built, tested and delivered as
 
 | Host | Role | IP |
 |---|---|---|
-| mac1 | Mac Pro 2013, Xeon E5 6-core, 32 GB — RKE2 server (control plane + etcd) | 192.168.2.20 |
+| mac1 | Mac Pro 2013, 12 threads, 64 GB — RKE2 server (control plane + etcd) | 192.168.2.20 |
 | mac2 | Mac Pro 2013, 12 threads, 64 GB — RKE2 agent (worker) | 192.168.2.21 |
 | flux | MacBook Pro M1 Max — admin workstation | 192.168.2.10 |
 
@@ -28,6 +28,7 @@ A small Kubernetes platform on two 2013 Mac Pros, built, tested and delivered as
 ```
 inventory/                 hosts and group_vars
 playbooks/site.yml         applies all roles
+playbooks/patch.yml        rolling OS patching (drain, update, reboot if needed, uncordon)
 roles/base/                packages, chrony, timezone, SELinux enforcing, no swap
 roles/hardening/           sshd drop-in, firewalld (off on RKE2 nodes)
 roles/rke2/                RKE2 servers + agents: repos, CIS prerequisites, config, kubeconfig to flux
@@ -51,6 +52,23 @@ ansible-playbook playbooks/site.yml                    # apply
 ansible-playbook playbooks/site.yml --tags rke2 --limit mac2   # (re)join one agent
 export KUBECONFIG=~/.kube/homelab.yaml                 # written by the rke2 role
 ```
+
+Patching (rolling, one node at a time, workers first):
+
+```bash
+ansible-playbook playbooks/patch.yml --check           # which nodes have updates pending
+ansible-playbook playbooks/patch.yml                   # patch everything that needs it
+ansible-playbook playbooks/patch.yml --limit mac2      # one node
+```
+
+For each node it checks for updates (no updates and no pending reboot = skipped, not
+drained), drains it with `kubectl` from flux, runs `dnf update`, reboots only if
+`dnf needs-restarting -r` says so, waits for the node to be Ready, uncordons it and waits
+until no pods are Pending before the next node. The run refuses to start unless every node
+is Ready, and any failure stops it, leaving that node cordoned for inspection.
+RKE2 is never upgraded by patching (its repos are disabled outside the rke2 role).
+While mac1 reboots, the Kubernetes API is down for a few minutes and Prometheus,
+Grafana and Alertmanager pause (their volumes are local to mac1); workloads on mac2 keep running.
 
 Cluster (GitOps): after the one-time `./scripts/bootstrap-argocd.sh`, **a push to `main` is
 how the cluster changes**. Argo CD syncs automatically and reverts manual `kubectl` edits.
@@ -114,6 +132,7 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
 - [x] Phase 3a – Traefik ingress, etcd/kube-proxy metrics
 - [x] Phase 3b – local-path-provisioner, MetalLB, cert-manager, kube-prometheus-stack
 - [x] Phase 4 – Argo CD takes over (GitOps), `.lab`-constrained CA
-- [ ] Phase 5 – mac2 joins as agent — *in progress*
+- [x] Phase 5 – mac2 joins as agent
+- [ ] Rolling OS patching playbook — *in progress*
 - [ ] Phase 5b – Longhorn replicated storage
 - [ ] Phase 6 – real workloads (CronJobs for personal bots)
