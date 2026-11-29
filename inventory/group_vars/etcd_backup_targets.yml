@@ -1,0 +1,6 @@
+---
+# Allow the etcd backup account in sshd, but only from the RKE2 server's address.
+# (The account is chrooted SFTP-only - see roles/etcd_backup.)
+hardening_ssh_allow_users:
+  - sasa
+  - "etcdbackup@{{ hostvars[groups['rke2_servers'][0]]['ansible_host'] }}"

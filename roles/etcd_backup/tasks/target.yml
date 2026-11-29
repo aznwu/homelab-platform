@@ -1,0 +1,112 @@
+---
+# On the backup target: a chrooted, SFTP-only account that can only write into its folder,
+# accepted only from the RKE2 server's IP.
+- name: Create backup group
+  ansible.builtin.group:
+    name: "{{ etcd_backup_user }}"
+    system: true
+
+- name: Create backup user (no shell, no password)
+  ansible.builtin.user:
+    name: "{{ etcd_backup_user }}"
+    group: "{{ etcd_backup_user }}"
+    comment: etcd snapshot backups (SFTP only)
+    system: true
+    shell: /sbin/nologin
+    home: "{{ etcd_backup_chroot }}"
+    create_home: false
+    password: "!"
+
+- name: Create chroot directory (must be root-owned and not group/world writable)
+  ansible.builtin.file:
+    path: "{{ etcd_backup_chroot }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create writable backup folder inside the chroot
+  ansible.builtin.file:
+    path: "{{ etcd_backup_chroot }}/{{ etcd_backup_subdir }}"
+    state: directory
+    owner: "{{ etcd_backup_user }}"
+    group: "{{ etcd_backup_user }}"
+    mode: "0700"
+
+- name: Read the source's backup public key
+  ansible.builtin.slurp:
+    src: "{{ etcd_backup_key }}.pub"
+  delegate_to: "{{ etcd_backup_source }}"
+  register: etcd_backup_pubkey
+
+- name: Create root-owned authorized_keys directory
+  ansible.builtin.file:
+    path: /etc/ssh/authorized_keys
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Root-owned, so the account cannot change its own keys.
+- name: Install the key, restricted to the server's IP
+  ansible.builtin.copy:
+    content: |
+      # {{ ansible_managed }}
+      from="{{ etcd_backup_source_ip }}",restrict {{ etcd_backup_pubkey.content | b64decode | trim }}
+    dest: "/etc/ssh/authorized_keys/{{ etcd_backup_user }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install sshd drop-in for the backup account
+  block:
+    - name: Write sshd drop-in (chrooted SFTP only)
+      ansible.builtin.template:
+        src: 90-etcd-backup.conf.j2
+        dest: /etc/ssh/sshd_config.d/90-etcd-backup.conf
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Reload sshd for etcd backup
+
+    - name: Validate the full sshd configuration
+      ansible.builtin.command: sshd -t
+      changed_when: false
+  rescue:
+    - name: Remove the drop-in again - it broke sshd -t
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/90-etcd-backup.conf
+        state: absent
+
+    - name: Stop here
+      ansible.builtin.fail:
+        msg: The etcd backup sshd drop-in failed `sshd -t` and was removed; sshd was not reloaded.
+
+- name: Install prune script
+  ansible.builtin.template:
+    src: etcd-backup-prune.sh.j2
+    dest: /usr/local/sbin/etcd-backup-prune
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install prune service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - etcd-backup-prune.service
+    - etcd-backup-prune.timer
+  notify: Reload systemd for etcd backup
+
+- name: Apply systemd changes before enabling timers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable prune timer
+  ansible.builtin.systemd_service:
+    name: etcd-backup-prune.timer
+    enabled: true
+    state: started

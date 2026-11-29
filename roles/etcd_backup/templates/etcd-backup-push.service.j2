@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Push RKE2 etcd snapshots to {{ etcd_backup_target }}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/etcd-backup-push
+# Hardening: read-only system, writes only to the state directory.
+ProtectSystem=strict
+ReadWritePaths={{ etcd_backup_state_dir }}
+ProtectHome=read-only
+PrivateTmp=true
+NoNewPrivileges=true

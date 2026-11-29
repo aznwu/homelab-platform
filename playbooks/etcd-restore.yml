@@ -1,0 +1,118 @@
+---
+# Restore the RKE2 cluster state (etcd) from a snapshot on the server.
+#   ansible-playbook playbooks/etcd-restore.yml
+# You are asked for the snapshot (file name in the snapshot directory, or a full path) and
+# must type RESTORE. Everything in the cluster - including Secrets - goes back to the moment
+# the snapshot was taken; Argo CD then re-applies whatever Git says.
+# Rebuilt / different server: see "Disaster recovery" in README.md (needs the server token).
+
+- name: Restore etcd from a snapshot (single server)
+  hosts: rke2_servers
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  vars_prompt:
+    - name: etcd_restore_snapshot
+      prompt: "Snapshot to restore (file name in /var/lib/rancher/rke2/server/db/snapshots, or full path)"
+      private: false
+    - name: etcd_restore_confirm
+      prompt: "This rewinds the WHOLE cluster to that snapshot. Type RESTORE to continue"
+      private: false
+  vars:
+    etcd_restore_snapshot_dir: /var/lib/rancher/rke2/server/db/snapshots
+    etcd_restore_path: >-
+      {{ etcd_restore_snapshot if etcd_restore_snapshot.startswith('/')
+         else etcd_restore_snapshot_dir ~ '/' ~ etcd_restore_snapshot }}
+  tasks:
+    - name: Confirm
+      ansible.builtin.assert:
+        that: etcd_restore_confirm == 'RESTORE'
+        fail_msg: Not confirmed - nothing was changed.
+        quiet: true
+
+    - name: Exactly one server (cluster-reset restore is a single-server procedure here)
+      ansible.builtin.assert:
+        that: groups['rke2_servers'] | length == 1
+        fail_msg: Multi-server restore is not automated - follow the RKE2 docs.
+        quiet: true
+
+    - name: Check the snapshot exists
+      ansible.builtin.stat:
+        path: "{{ etcd_restore_path }}"
+      register: etcd_restore_stat
+
+    - name: Fail if the snapshot is missing
+      ansible.builtin.assert:
+        that: etcd_restore_stat.stat.exists and etcd_restore_stat.stat.isreg
+        fail_msg: "Snapshot not found on {{ inventory_hostname }}: {{ etcd_restore_path }}"
+        quiet: true
+
+    - name: Stop rke2-server
+      ansible.builtin.systemd_service:
+        name: rke2-server
+        state: stopped
+
+    # Moves the current etcd data to db/etcd-old-<timestamp>/ (kept, not deleted) and
+    # restores the snapshot. Prints "...restart without --cluster-reset flag now." when done.
+    - name: Restore snapshot (cluster reset)
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/rke2
+          - server
+          - --cluster-reset
+          - "--cluster-reset-restore-path={{ etcd_restore_path }}"
+      async: 1800
+      poll: 15
+      register: etcd_restore_reset
+      changed_when: true
+
+    - name: Start rke2-server
+      ansible.builtin.systemd_service:
+        name: rke2-server
+        state: started
+
+    - name: Wait for the server node to be Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - get
+          - node
+          - "{{ inventory_hostname }}"
+          - -o
+          - jsonpath={.status.conditions[?(@.type=="Ready")].status}
+      register: etcd_restore_ready
+      until: etcd_restore_ready.rc == 0 and etcd_restore_ready.stdout == 'True'
+      retries: 60
+      delay: 10
+      changed_when: false
+
+# Agents keep running through a restore; restarting them makes them re-register cleanly.
+- name: Restart agents after restore
+  hosts: rke2_agents
+  gather_facts: false
+  serial: 1
+  tasks:
+    - name: Restart rke2-agent
+      ansible.builtin.systemd_service:
+        name: rke2-agent
+        state: restarted
+
+    - name: Wait for the agent node to be Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - get
+          - node
+          - "{{ inventory_hostname }}"
+          - -o
+          - jsonpath={.status.conditions[?(@.type=="Ready")].status}
+      delegate_to: "{{ groups['rke2_servers'][0] }}"
+      register: etcd_restore_agent_ready
+      until: etcd_restore_agent_ready.rc == 0 and etcd_restore_agent_ready.stdout == 'True'
+      retries: 60
+      delay: 10
+      changed_when: false

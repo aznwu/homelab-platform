@@ -1,0 +1,83 @@
+---
+# On the RKE2 server: push new snapshots to the target after each snapshot run.
+- name: Read the target's SSH host key
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  delegate_to: "{{ etcd_backup_target }}"
+  register: etcd_backup_hostkey
+
+# Exact host key from the target itself - no trust-on-first-use.
+- name: Pin the target's host key
+  ansible.builtin.known_hosts:
+    path: "{{ etcd_backup_known_hosts }}"
+    name: "{{ etcd_backup_target_ip }}"
+    key: "{{ etcd_backup_target_ip }} {{ (etcd_backup_hostkey.content | b64decode).split()[0:2] | join(' ') }}"
+    state: present
+
+- name: Fix known_hosts permissions
+  ansible.builtin.file:
+    path: "{{ etcd_backup_known_hosts }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Create state directory
+  ansible.builtin.file:
+    path: "{{ etcd_backup_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install push script
+  ansible.builtin.template:
+    src: etcd-backup-push.sh.j2
+    dest: /usr/local/sbin/etcd-backup-push
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install push service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - etcd-backup-push.service
+    - etcd-backup-push.timer
+  notify: Reload systemd for etcd backup
+
+- name: Apply systemd changes before enabling timers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable push timer
+  ansible.builtin.systemd_service:
+    name: etcd-backup-push.timer
+    enabled: true
+    state: started
+
+# ---- server token to the admin workstation ----
+- name: Read RKE2 server token
+  ansible.builtin.slurp:
+    src: /var/lib/rancher/rke2/server/token
+  register: etcd_backup_token
+  no_log: true
+
+- name: Create ~/.homelab on the admin workstation
+  ansible.builtin.file:
+    path: "{{ etcd_backup_token_local | dirname }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+
+- name: Save server token on the admin workstation
+  ansible.builtin.copy:
+    content: "{{ etcd_backup_token.content | b64decode | trim }}\n"
+    dest: "{{ etcd_backup_token_local }}"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  no_log: true

@@ -29,9 +29,11 @@ A small Kubernetes platform on two 2013 Mac Pros, built, tested and delivered as
 inventory/                 hosts and group_vars
 playbooks/site.yml         applies all roles
 playbooks/patch.yml        rolling OS patching (drain, update, reboot if needed, uncordon)
+playbooks/etcd-restore.yml restore the cluster from an etcd snapshot (asks you to type RESTORE)
 roles/base/                packages, chrony, timezone, SELinux enforcing, no swap
 roles/hardening/           sshd drop-in, firewalld (off on RKE2 nodes)
 roles/rke2/                RKE2 servers + agents: repos, CIS prerequisites, config, kubeconfig to flux
+roles/etcd_backup/         off-node etcd snapshot copies (chrooted SFTP) + safe retention
 clusters/homelab/root.yaml parent Argo CD Application (app of apps)
 clusters/homelab/apps/     one Argo CD Application per component, chart versions pinned here
 platform/                  Helm values and manifests the Applications use
@@ -69,6 +71,56 @@ is Ready, and any failure stops it, leaving that node cordoned for inspection.
 RKE2 is never upgraded by patching (its repos are disabled outside the rke2 role).
 While mac1 reboots, the Kubernetes API is down for a few minutes and Prometheus,
 Grafana and Alertmanager pause (their volumes are local to mac1); workloads on mac2 keep running.
+
+## Backups and disaster recovery
+
+- **Snapshots:** RKE2 snapshots etcd every 6 hours (`0 */6 * * *`) and keeps the last 10 on
+  mac1 in `/var/lib/rancher/rke2/server/db/snapshots`.
+- **Off-node copies:** at 00:20/06:20/12:20/18:20 the `etcd-backup-push` timer on mac1 pushes
+  new snapshots to mac2 (`/var/backups/etcd/mac1/`). The `etcdbackup` account on mac2 is
+  chrooted SFTP only, accepted only from 192.168.2.20, with a root-owned authorized key -
+  no shell, no forwarding, it can only write into that folder. mac2 prunes copies older than
+  14 days but **always keeps the newest 5**.
+- **Server token:** copied to `~/.homelab/rke2-server-token` on flux. Keep a copy in a
+  password manager too. Snapshots **cannot be restored onto a rebuilt host without it.**
+
+Check backups:
+
+```bash
+ssh -t mac1 'systemctl list-timers etcd-backup-push.timer; sudo journalctl -u etcd-backup-push -n 5 --no-pager'
+ssh -t mac2 'sudo ls -lh /var/backups/etcd/mac1/'
+ssh -t mac1 'sudo rke2 etcd-snapshot save --name manual'    # on-demand snapshot (pushed at the next run)
+ssh -t mac1 'sudo systemctl start etcd-backup-push'         # push now
+```
+
+Restore on the existing server (rewinds the whole cluster, including Secrets; Argo CD then
+re-applies Git):
+
+```bash
+ssh -t mac1 'sudo ls -1t /var/lib/rancher/rke2/server/db/snapshots | head'
+ansible-playbook playbooks/etcd-restore.yml                 # asks for the snapshot, type RESTORE
+```
+
+**Disaster recovery - mac1's disk is gone:**
+
+1. Reinstall Rocky 9 on mac1 (same hostname and IP, partitions as before), copy the flux SSH
+   key, then: `ansible-playbook playbooks/site.yml --tags base,hardening,rke2 --limit mac1`
+   (this starts an empty cluster - it is replaced in step 4).
+2. Copy the newest snapshot from mac2 to mac1 (via your user, then into place as root):
+   ```bash
+   ssh -t mac2 'f=$(sudo ls -1t /var/backups/etcd/mac1 | head -1); sudo install -o sasa -m 600 /var/backups/etcd/mac1/$f ~/restore.snap; echo $f'
+   scp -3 mac2:restore.snap mac1:restore.snap && ssh mac2 'rm -f ~/restore.snap'
+   ssh -t mac1 'sudo install -o root -m 600 ~/restore.snap /root/restore.snap && rm -f ~/restore.snap'
+   ```
+3. Give mac1 the original token (RKE2 reads `config.yaml.d/` drop-ins):
+   ```bash
+   scp ~/.homelab/rke2-server-token mac1:token.tmp
+   ssh -t mac1 'sudo install -d -m 700 /etc/rancher/rke2/config.yaml.d && printf "token: %s\n" "$(cat ~/token.tmp)" | sudo tee /etc/rancher/rke2/config.yaml.d/10-restore-token.yaml >/dev/null && sudo chmod 600 /etc/rancher/rke2/config.yaml.d/10-restore-token.yaml && rm -f ~/token.tmp'
+   ```
+4. Restore: `ansible-playbook playbooks/etcd-restore.yml` with snapshot `/root/restore.snap`.
+   Keep the token drop-in: it must match from now on.
+5. Re-run `ansible-playbook playbooks/site.yml --tags rke2,etcd_backup` to refresh the
+   kubeconfig on flux and re-authorize mac1's new backup key on mac2.
 
 Cluster (GitOps): after the one-time `./scripts/bootstrap-argocd.sh`, **a push to `main` is
 how the cluster changes**. Argo CD syncs automatically and reverts manual `kubectl` edits.
@@ -133,6 +185,7 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
 - [x] Phase 3b – local-path-provisioner, MetalLB, cert-manager, kube-prometheus-stack
 - [x] Phase 4 – Argo CD takes over (GitOps), `.lab`-constrained CA
 - [x] Phase 5 – mac2 joins as agent
-- [ ] Rolling OS patching playbook — *in progress*
+- [x] Rolling OS patching playbook
+- [ ] Off-node etcd backups + restore drill — *in progress*
 - [ ] Phase 5b – Longhorn replicated storage
 - [ ] Phase 6 – real workloads (CronJobs for personal bots)

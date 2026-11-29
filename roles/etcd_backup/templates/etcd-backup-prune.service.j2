@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Prune old etcd snapshot copies (keeps the newest {{ etcd_backup_keep_min }})
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/etcd-backup-prune
+ProtectSystem=strict
+ReadWritePaths={{ etcd_backup_chroot }}/{{ etcd_backup_subdir }}
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

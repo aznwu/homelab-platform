@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# Push etcd snapshots that are new since the last successful push to
+# {{ etcd_backup_user }}@{{ etcd_backup_target_ip }}:{{ etcd_backup_subdir }}/ (chrooted SFTP).
+set -euo pipefail
+
+SNAPDIR="{{ etcd_backup_snapshot_dir }}"
+STATE="{{ etcd_backup_state_dir }}"
+MARKER="${STATE}/last-push"
+TARGET="{{ etcd_backup_user }}@{{ etcd_backup_target_ip }}"
+REMOTE_DIR="{{ etcd_backup_subdir }}"
+KEY="{{ etcd_backup_key }}"
+KNOWN_HOSTS="{{ etcd_backup_known_hosts }}"
+
+# --- plain bash below, in a Jinja raw block (bash array-length syntax clashes with Jinja comments) ---
+{% raw %}
+# Taken before scanning: snapshots written during this run are picked up next time.
+NEW_MARKER="${STATE}/last-push.new"
+touch "${NEW_MARKER}"
+
+if [[ -f "${MARKER}" ]]; then
+  mapfile -t files < <(find "${SNAPDIR}" -maxdepth 1 -type f -newer "${MARKER}" | sort)
+else
+  mapfile -t files < <(find "${SNAPDIR}" -maxdepth 1 -type f | sort)
+fi
+
+if (( ${#files[@]} == 0 )); then
+  echo "etcd-backup: no new snapshots"
+  rm -f "${NEW_MARKER}"
+  exit 0
+fi
+
+BATCH="$(mktemp "${STATE}/batch.XXXXXX")"
+trap 'rm -f "${BATCH}"' EXIT
+
+# Upload to a hidden .part name, then rename: the target never sees half-written files.
+# A leading "-" tells sftp to ignore that command's failure (file not there yet).
+for f in "${files[@]}"; do
+  b="$(basename "${f}")"
+  {
+    printf 'put "%s" "%s/.%s.part"\n' "${f}" "${REMOTE_DIR}" "${b}"
+    printf -- '-rm "%s/%s"\n' "${REMOTE_DIR}" "${b}"
+    printf 'rename "%s/.%s.part" "%s/%s"\n' "${REMOTE_DIR}" "${b}" "${REMOTE_DIR}" "${b}"
+  } >> "${BATCH}"
+done
+
+sftp -q -b "${BATCH}" \
+  -i "${KEY}" \
+  -o IdentitiesOnly=yes \
+  -o BatchMode=yes \
+  -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile="${KNOWN_HOSTS}" \
+  -o ConnectTimeout=20 \
+  "${TARGET}"
+
+mv "${NEW_MARKER}" "${MARKER}"
+echo "etcd-backup: pushed ${#files[@]} snapshot(s) to ${TARGET}:${REMOTE_DIR}/"
+{% endraw %}

@@ -1,0 +1,27 @@
+---
+# Source: the RKE2 server whose snapshots are copied. Target(s): hosts in etcd_backup_targets.
+etcd_backup_source: "{{ groups['rke2_servers'][0] }}"
+etcd_backup_source_ip: "{{ hostvars[etcd_backup_source]['ansible_host'] }}"
+etcd_backup_target: "{{ groups['etcd_backup_targets'][0] }}"
+etcd_backup_target_ip: "{{ hostvars[etcd_backup_target]['ansible_host'] }}"
+
+# Where RKE2 writes snapshots on the source
+etcd_backup_snapshot_dir: /var/lib/rancher/rke2/server/db/snapshots
+
+# Target side: chrooted SFTP-only account
+etcd_backup_user: etcdbackup
+etcd_backup_chroot: /var/backups/etcd                 # root-owned chroot
+etcd_backup_subdir: "{{ etcd_backup_source }}"        # writable dir inside the chroot
+etcd_backup_retention_days: 14
+etcd_backup_keep_min: 5                               # always keep the newest N, whatever their age
+
+# Source side
+etcd_backup_key: /root/.ssh/etcd-backup_ed25519
+etcd_backup_known_hosts: /root/.ssh/known_hosts_etcd_backup
+etcd_backup_state_dir: /var/lib/etcd-backup
+# Shortly after each snapshot (rke2_etcd_snapshot_cron is "0 */6 * * *")
+etcd_backup_push_oncalendar: "*-*-* 00/6:20:00"
+
+# Server token, needed to restore a snapshot onto a rebuilt/different host.
+# Copied to the admin workstation (outside the repo). Keep a copy in a password manager too.
+etcd_backup_token_local: "{{ lookup('ansible.builtin.env', 'HOME') }}/.homelab/rke2-server-token"

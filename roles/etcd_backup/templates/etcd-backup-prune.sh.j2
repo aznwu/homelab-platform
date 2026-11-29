@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# Delete snapshot copies older than {{ etcd_backup_retention_days }} days, but ALWAYS keep the
+# newest {{ etcd_backup_keep_min }} - so a source that is down for weeks never leaves us with no backups.
+set -euo pipefail
+
+DIR="{{ etcd_backup_chroot }}/{{ etcd_backup_subdir }}"
+DAYS={{ etcd_backup_retention_days }}
+KEEP={{ etcd_backup_keep_min }}
+
+# --- plain bash below, in a Jinja raw block (bash array-length syntax clashes with Jinja comments) ---
+{% raw %}
+# Leftover partial uploads older than a day
+find "${DIR}" -maxdepth 1 -type f -name '.*.part' -mtime +1 -print -delete
+
+# Complete snapshots, newest first; skip the newest KEEP, then delete those older than DAYS
+mapfile -t snaps < <(find "${DIR}" -maxdepth 1 -type f ! -name '.*' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
+now=$(date +%s)
+deleted=0
+for (( i=KEEP; i<${#snaps[@]}; i++ )); do
+  f="${snaps[$i]}"
+  age_days=$(( (now - $(stat -c %Y "${f}")) / 86400 ))
+  if (( age_days > DAYS )); then
+    rm -f -- "${f}"
+    echo "etcd-backup-prune: removed ${f} (${age_days} days old)"
+    deleted=$((deleted + 1))
+  fi
+done
+echo "etcd-backup-prune: ${#snaps[@]} snapshot(s) present, ${deleted} removed"
+{% endraw %}

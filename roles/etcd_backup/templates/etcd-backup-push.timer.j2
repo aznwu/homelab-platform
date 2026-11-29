@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Push RKE2 etcd snapshots to {{ etcd_backup_target }} after each snapshot
+
+[Timer]
+OnCalendar={{ etcd_backup_push_oncalendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

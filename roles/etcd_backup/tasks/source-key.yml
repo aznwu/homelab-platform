@@ -1,0 +1,23 @@
+---
+# On the RKE2 server: the SSH key root uses to push snapshots.
+- name: Create /root/.ssh
+  ansible.builtin.file:
+    path: /root/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Generate etcd backup SSH key
+  ansible.builtin.command:
+    argv:
+      - ssh-keygen
+      - -t
+      - ed25519
+      - -N
+      - ""
+      - -C
+      - "etcd-backup@{{ inventory_hostname }}"
+      - -f
+      - "{{ etcd_backup_key }}"
+    creates: "{{ etcd_backup_key }}"

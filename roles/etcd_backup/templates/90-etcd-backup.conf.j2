@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+# etcd snapshot backups from {{ etcd_backup_source }} ({{ etcd_backup_source_ip }}).
+# Chrooted SFTP only: no shell, no forwarding, can only see {{ etcd_backup_chroot }}.
+# (OpenSSH scopes a Match block to the file it is in, so this cannot leak into other config.)
+Match User {{ etcd_backup_user }} Address {{ etcd_backup_source_ip }}
+    AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+    ChrootDirectory {{ etcd_backup_chroot }}
+    ForceCommand internal-sftp -u 0077
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    AllowTcpForwarding no
+    AllowAgentForwarding no
+    AllowStreamLocalForwarding no
+    X11Forwarding no
+    PermitTTY no
+    PermitTunnel no

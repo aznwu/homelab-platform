@@ -22,3 +22,34 @@
   roles:
     - role: rke2
       tags: [rke2]
+
+# Off-node etcd backups: key on the server -> chrooted SFTP account on the target -> push timer.
+- name: Etcd backup - SSH key on the RKE2 server
+  hosts: rke2_servers[0]
+  gather_facts: false
+  tags: [etcd_backup]
+  tasks:
+    - name: Create backup key
+      ansible.builtin.include_role:
+        name: etcd_backup
+        tasks_from: source-key
+
+- name: Etcd backup - SFTP-only account and retention on the target
+  hosts: etcd_backup_targets
+  gather_facts: false
+  tags: [etcd_backup]
+  tasks:
+    - name: Configure backup target
+      ansible.builtin.include_role:
+        name: etcd_backup
+        tasks_from: target
+
+- name: Etcd backup - push timer on the RKE2 server, token to flux
+  hosts: rke2_servers[0]
+  gather_facts: false
+  tags: [etcd_backup]
+  tasks:
+    - name: Configure snapshot push
+      ansible.builtin.include_role:
+        name: etcd_backup
+        tasks_from: source-push

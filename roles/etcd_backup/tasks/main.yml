@@ -1,0 +1,6 @@
+---
+# This role runs in three steps from playbooks/site.yml (source key -> target -> source push):
+#   tasks_from: source-key, target, source-push
+- name: Use tasks_from
+  ansible.builtin.fail:
+    msg: "Include roles/etcd_backup with tasks_from: source-key, target or source-push."
