@@ -51,7 +51,7 @@
 - name: Install the key, restricted to the server's IP
   ansible.builtin.copy:
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible (roles/etcd_backup) - local changes will be overwritten
       from="{{ etcd_backup_source_ip }}",restrict {{ etcd_backup_pubkey.content | b64decode | trim }}
     dest: "/etc/ssh/authorized_keys/{{ etcd_backup_user }}"
     owner: root
