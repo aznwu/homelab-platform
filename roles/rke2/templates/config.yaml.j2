@@ -1,27 +1,38 @@
 # {{ ansible_managed }}
+{% if rke2_is_server | bool %}
 write-kubeconfig-mode: "0600"
+{% else %}
+server: {{ rke2_server_url }}
+token-file: {{ rke2_token_file }}
+{% endif %}
 node-name: {{ inventory_hostname }}
 node-ip: {{ rke2_node_ip }}
+{% if rke2_is_server | bool %}
 tls-san:
 {% for san in rke2_tls_san %}
   - "{{ san }}"
 {% endfor %}
+{% endif %}
 selinux: {{ rke2_selinux | bool | lower }}
 profile: "{{ rke2_profile }}"
+{% if rke2_is_server | bool %}
 
 # Ingress
 ingress-controller:
 {% for ic in rke2_ingress_controllers %}
   - {{ ic }}
 {% endfor %}
+{% endif %}
 
 # Metrics
+{% if rke2_is_server | bool %}
 etcd-expose-metrics: {{ rke2_etcd_expose_metrics | bool | lower }}
+{% endif %}
 {% if rke2_kube_proxy_metrics | bool %}
 kube-proxy-arg:
   - metrics-bind-address=0.0.0.0:10249
 {% endif %}
-{% if rke2_expose_control_plane_metrics | bool %}
+{% if rke2_is_server | bool and rke2_expose_control_plane_metrics | bool %}
 # NOTE: not CIS-compliant (CIS 1.3.7 / 1.4.2)
 kube-controller-manager-arg:
   - bind-address=0.0.0.0

@@ -19,8 +19,8 @@ A small Kubernetes platform on two 2013 Mac Pros, built, tested and delivered as
 
 | Host | Role | IP |
 |---|---|---|
-| mac1 | Mac Pro 2013, Xeon E5 6-core, 32 GB — RKE2 server | 192.168.2.20 |
-| mac2 | Mac Pro 2013 — RKE2 agent (Phase 5) | 192.168.2.21 |
+| mac1 | Mac Pro 2013, Xeon E5 6-core, 32 GB — RKE2 server (control plane + etcd) | 192.168.2.20 |
+| mac2 | Mac Pro 2013, 12 threads, 64 GB — RKE2 agent (worker) | 192.168.2.21 |
 | flux | MacBook Pro M1 Max — admin workstation | 192.168.2.10 |
 
 ## Layout
@@ -30,7 +30,7 @@ inventory/                 hosts and group_vars
 playbooks/site.yml         applies all roles
 roles/base/                packages, chrony, timezone, SELinux enforcing, no swap
 roles/hardening/           sshd drop-in, firewalld (off on RKE2 nodes)
-roles/rke2/                RKE2 server: repos, CIS prerequisites, config, kubeconfig to flux
+roles/rke2/                RKE2 servers + agents: repos, CIS prerequisites, config, kubeconfig to flux
 clusters/homelab/root.yaml parent Argo CD Application (app of apps)
 clusters/homelab/apps/     one Argo CD Application per component, chart versions pinned here
 platform/                  Helm values and manifests the Applications use
@@ -48,6 +48,7 @@ Nodes (Ansible):
 ansible-galaxy collection install -r requirements.yml
 ansible-playbook playbooks/site.yml --check --diff     # dry run (asks for sudo password)
 ansible-playbook playbooks/site.yml                    # apply
+ansible-playbook playbooks/site.yml --tags rke2 --limit mac2   # (re)join one agent
 export KUBECONFIG=~/.kube/homelab.yaml                 # written by the rke2 role
 ```
 
@@ -87,8 +88,13 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
   the cluster or on flux.
 - firewalld is disabled on the nodes because it conflicts with RKE2's Canal networking
   (RKE2 known issues). Canal manages the kernel firewall.
-- RKE2 is pinned (`rke2_version`); its dnf repos are disabled outside the role, so
-  `dnf update` never upgrades Kubernetes.
+- RKE2 is pinned (`rke2_version` in `inventory/group_vars/rke2_cluster.yml`, shared by all
+  nodes); its dnf repos are disabled outside the role, so `dnf update` never upgrades Kubernetes.
+- One control-plane server on purpose: two servers cannot keep etcd quorum if either fails.
+  The rke2 role refuses any server count other than 1, 3 or 5.
+- Agents read the join token from a root-only file (`/etc/rancher/rke2/join-token`, via
+  RKE2's `token-file`), copied from the server at run time; it never appears in Git,
+  `config.yaml` or `--diff` output.
 - The CIS profile enforces Pod Security `restricted` everywhere except `kube-system`.
   `platform/cluster-config/namespaces.yaml` grants `privileged` only to `local-path-storage`,
   `metallb-system` and `monitoring`, each with the reason next to it.
@@ -107,6 +113,7 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
 - [x] Phase 2 – RKE2 single node (CIS profile) via Ansible
 - [x] Phase 3a – Traefik ingress, etcd/kube-proxy metrics
 - [x] Phase 3b – local-path-provisioner, MetalLB, cert-manager, kube-prometheus-stack
-- [ ] Phase 4 – Argo CD takes over (GitOps), `.lab`-constrained CA — *in progress*
-- [ ] Phase 5 – mac2 joins as agent, Longhorn
+- [x] Phase 4 – Argo CD takes over (GitOps), `.lab`-constrained CA
+- [ ] Phase 5 – mac2 joins as agent — *in progress*
+- [ ] Phase 5b – Longhorn replicated storage
 - [ ] Phase 6 – real workloads (CronJobs for personal bots)

@@ -8,6 +8,15 @@
     fail_msg: rke2 role supports EL9 x86_64 only
     quiet: true
 
+- name: Check exactly one server is defined (etcd quorum)
+  ansible.builtin.assert:
+    that: groups[rke2_servers_group] | default([]) | length in [1, 3, 5]
+    fail_msg: >-
+      {{ rke2_servers_group }} must have 1, 3 or 5 hosts (found
+      {{ groups[rke2_servers_group] | default([]) | length }}). Two servers cannot keep
+      etcd quorum when either fails.
+    quiet: true
+
 - name: Check swap is off (kubelet will not run with swap)
   ansible.builtin.assert:
     that: ansible_facts['swaptotal_mb'] | int == 0
@@ -23,9 +32,9 @@
     fail_msg: firewalld is running - set hardening_firewalld_enabled=false and run the hardening role first.
     quiet: true
 
-- name: Record whether rke2-server is already running
+- name: Record whether the RKE2 service is already running ({{ rke2_service }})
   ansible.builtin.set_fact:
-    rke2_server_was_running: "{{ ansible_facts.services['rke2-server.service'].state | default('stopped') == 'running' }}"
+    rke2_was_running: "{{ ansible_facts.services[rke2_service ~ '.service'].state | default('stopped') == 'running' }}"
 
 # ---------- packages ----------
 - name: Import Rancher RPM signing key
@@ -55,11 +64,11 @@
     gpgkey: "{{ rke2_gpg_key }}"
     enabled: false
 
-- name: Install rke2-selinux and rke2-server {{ rke2_version }}
+- name: Install rke2-selinux and the pinned RKE2 package {{ rke2_service ~ "-" ~ rke2_version }}
   ansible.builtin.dnf:
     name:
       - rke2-selinux
-      - "rke2-server-{{ rke2_rpm_version }}"
+      - "{{ rke2_service }}-{{ rke2_rpm_version }}"
     state: present
     enablerepo:
       - rancher-rke2-common-latest
@@ -75,12 +84,13 @@
     mode: "0644"
   notify: Reload NetworkManager
 
-- name: Create etcd group (CIS profile)
+- name: Create etcd group (CIS profile, servers)
   ansible.builtin.group:
     name: etcd
     system: true
+  when: rke2_is_server | bool
 
-- name: Create etcd user (CIS profile)
+- name: Create etcd user (CIS profile, servers)
   ansible.builtin.user:
     name: etcd
     comment: etcd user
@@ -88,6 +98,7 @@
     system: true
     shell: /sbin/nologin
     create_home: false
+  when: rke2_is_server | bool
 
 - name: Install CIS kernel parameters
   ansible.builtin.copy:
@@ -123,7 +134,7 @@
     group: root
     mode: "0644"
 
-# ---------- config + service ----------
+# ---------- config ----------
 - name: Create /etc/rancher/rke2
   ansible.builtin.file:
     path: /etc/rancher/rke2
@@ -132,25 +143,47 @@
     group: root
     mode: "0700"
 
-- name: Write RKE2 server config
+# Agents: copy the join token from the first server into a root-only file.
+- name: Join token for agents
+  when: not (rke2_is_server | bool)
+  block:
+    - name: Read join token from {{ rke2_first_server }}
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/rke2/server/node-token
+      delegate_to: "{{ rke2_first_server }}"
+      register: rke2_join_token
+      no_log: true
+
+    - name: Write join token file
+      ansible.builtin.copy:
+        content: "{{ rke2_join_token.content | b64decode | trim }}\n"
+        dest: "{{ rke2_token_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart rke2
+
+- name: Write RKE2 config
   ansible.builtin.template:
     src: config.yaml.j2
     dest: /etc/rancher/rke2/config.yaml
     owner: root
     group: root
     mode: "0600"
-  notify: Restart rke2-server
+  notify: Restart rke2
 
 # sysctl and NetworkManager changes must be live before RKE2 first starts.
 - name: Apply pending host changes before starting RKE2
   ansible.builtin.meta: flush_handlers
 
-- name: Enable and start rke2-server (first start can take several minutes)
+- name: Enable and start RKE2, first start can take several minutes ({{ rke2_service }})
   ansible.builtin.systemd_service:
-    name: rke2-server
+    name: "{{ rke2_service }}"
     enabled: true
     state: started
 
+# Checked from the first server, which has kubectl and the admin kubeconfig.
 - name: Wait for node to be Ready
   ansible.builtin.command:
     argv:
@@ -162,15 +195,19 @@
       - "{{ inventory_hostname }}"
       - -o
       - jsonpath={.status.conditions[?(@.type=="Ready")].status}
+  delegate_to: "{{ rke2_first_server }}"
   register: rke2_node_ready
   until: rke2_node_ready.stdout == 'True'
   retries: "{{ rke2_ready_retries }}"
   delay: "{{ rke2_ready_delay }}"
   changed_when: false
 
-# ---------- kubeconfig to the admin workstation ----------
+# ---------- kubeconfig to the admin workstation (servers) ----------
 - name: Copy kubeconfig to the admin workstation
-  when: rke2_fetch_kubeconfig | bool
+  when:
+    - rke2_is_server | bool
+    - rke2_fetch_kubeconfig | bool
+    - inventory_hostname == rke2_first_server
   block:
     - name: Read RKE2 admin kubeconfig
       ansible.builtin.slurp:

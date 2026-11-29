@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: aznwu
-  description: Install and configure an RKE2 server (CIS profile, SELinux) on EL9
+  description: Install and configure RKE2 servers and agents (CIS profile, SELinux) on EL9
   license: MIT
   min_ansible_version: "2.17"
   platforms:

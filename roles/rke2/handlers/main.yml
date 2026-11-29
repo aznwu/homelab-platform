@@ -14,10 +14,10 @@
     name: systemd-sysctl
     state: restarted
 
-# Only restart on config changes to an already-running server; on first install the
+# Only restart on config/token changes to an already-running node; on first install the
 # "Enable and start" task does the start, so there is no double start.
-- name: Restart rke2-server
+- name: Restart rke2
   ansible.builtin.systemd_service:
-    name: rke2-server
+    name: "{{ rke2_service }}"
     state: restarted
-  when: rke2_server_was_running | bool
+  when: rke2_was_running | bool

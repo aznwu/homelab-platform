@@ -1,0 +1,5 @@
+---
+# Pinned RKE2 release for every node (servers and agents must match). Change this
+# deliberately to upgrade; dnf update never touches RKE2 because its repos are disabled
+# outside of the rke2 role. Upgrade servers first, then agents.
+rke2_version: v1.35.10+rke2r1
