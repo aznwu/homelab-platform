@@ -1,10 +1,11 @@
 ---
 # itzg/minecraft-server chart 5.4.1 - vanilla Java server for the household (LAN only).
 
-# Pinned image: Java 21 build of the itzg image. VERSION below pins Minecraft itself.
+# Pinned image: Java 25 build of the itzg image (Minecraft 26.x requires Java 25).
+# VERSION below pins Minecraft itself.
 image:
   repository: itzg/minecraft-server
-  tag: 2026.12.0-java21
+  tag: 2026.12.0-java25
   pullPolicy: IfNotPresent
 
 # Runs on the worker; its volumes are created on mac2's disk and stay there.
@@ -27,7 +28,8 @@ minecraftServer:
   type: VANILLA
   # Must match (or be newer than) the world's version. Opening a world in an OLDER
   # version can corrupt it. Upgrade only after a backup.
-  version: "1.21.11"
+  # History: imported on 1.21.11; upgraded to 26.4 (world converted, one-way).
+  version: "26.4"
   memory: 4096M
   motd: "Friendly Diamonds - homelab server"
   # Folder under /data that holds the world (imported from the Dropbox "friendly" world,

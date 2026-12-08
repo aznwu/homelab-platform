@@ -143,12 +143,13 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
 
 ## Minecraft server
 
-Vanilla Java 1.21.11, world `friendly-diamonds`, for the household on the LAN: connect to
+Vanilla Java 26.4 (Java 25 image), world `friendly-diamonds`, for the household on the LAN: connect to
 **192.168.2.240:25565** (Multiplayer → Add Server). Deployed by Argo CD
 (`clusters/homelab/apps/minecraft.yaml`, values in `platform/minecraft/values.yaml`),
 runs on mac2 under Pod Security "restricted". Nothing is opened on the router.
 
 - Version is pinned (`version`, image tag). Upgrade only after a backup; never downgrade.
+  Every player's launcher must run the same version as the server.
 - The world and backup volumes carry `Prune=false,Delete=false`.
 - Backups: tar.gz every 6 hours (skipped when nobody played), kept 7 days, on a second
   volume on mac2. They do not survive mac2's disk dying: refresh the Dropbox copy now and then.
