@@ -85,6 +85,16 @@ jobs:
           print("OK: homelab CA permits only .lab (critical)")
           PY
 
+      - name: Check pinned Minecraft images exist
+        run: |
+          # Docker Hub tags can't be verified anywhere else before Argo CD pulls them.
+          images=$(grep -hoE 'image: *"?[^" ]+' rendered/minecraft.yaml | awk '{print $2}' | tr -d '"' | sort -u)
+          echo "${images}"
+          for i in ${images}; do
+            docker manifest inspect "${i}" > /dev/null || { echo "Image not found: ${i}"; exit 1; }
+          done
+          echo "OK: all Minecraft images exist"
+
       - name: Validate manifests (kubeconform)
         run: |
           kubeconform -strict -summary -output text \

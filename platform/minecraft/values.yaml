@@ -1,0 +1,85 @@
+---
+# itzg/minecraft-server chart 5.4.1 - vanilla Java server for the household (LAN only).
+
+# Pinned image: Java 21 build of the itzg image. VERSION below pins Minecraft itself.
+image:
+  repository: itzg/minecraft-server
+  tag: 2026.12.0-java21
+  pullPolicy: IfNotPresent
+
+# Runs on the worker; its volumes are created on mac2's disk and stay there.
+nodeSelector:
+  kubernetes.io/hostname: mac2
+
+# 4 GB Java heap + overhead for the JVM itself.
+resources:
+  requests:
+    cpu: 1000m
+    memory: 5Gi
+  limits:
+    memory: 6Gi
+
+# Chart defaults already meet Pod Security "restricted" (non-root uid 1000, all
+# capabilities dropped, read-only root filesystem, seccomp RuntimeDefault) - kept as is.
+
+minecraftServer:
+  eula: "TRUE"
+  type: VANILLA
+  # Must match (or be newer than) the world's version. Opening a world in an OLDER
+  # version can corrupt it. Upgrade only after a backup.
+  version: "1.21.11"
+  memory: 4096M
+  motd: "Friendly - homelab server"
+  # STEP 1 of the world import: start with a throwaway world.
+  # STEP 2: after copying the "friendly" folder in, change this to: friendly
+  worldSaveName: world
+  # onlineMode stays on (default): players need real Minecraft accounts. No whitelist.
+
+  # LAN address from MetalLB (pinned by the annotation below), standard port.
+  serviceType: LoadBalancer
+  servicePort: 25565
+
+  # RCON lets the backup sidecar pause world saving during a backup.
+  # The password lives in a Secret created by hand (never in Git):
+  #   kubectl -n minecraft create secret generic minecraft-rcon \
+  #     --from-literal=rcon-password="$(openssl rand -base64 24)"
+  rcon:
+    enabled: true
+    existingSecret: minecraft-rcon
+    secretKey: rcon-password
+
+serviceAnnotations:
+  metallb.io/loadBalancerIPs: 192.168.2.240
+
+# The world. Argo CD never prunes or deletes this volume.
+persistence:
+  storageClass: local-path
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  dataDir:
+    enabled: true
+    Size: 20Gi
+
+# Backups: a tar.gz of the world every 6 hours (saving paused briefly via RCON),
+# skipped when nobody has played since the last one; kept 7 days.
+# Stored on a second volume on mac2 - protects against world corruption or griefing,
+# NOT against mac2's disk dying (keep refreshing the Dropbox copy for that).
+mcbackup:
+  enabled: true
+  image:
+    repository: itzg/mc-backup
+    tag: 2026.12.1
+    pullPolicy: IfNotPresent
+  initialDelay: 5m
+  backupInterval: 6h
+  pauseIfNoPlayers: "true"
+  pruneBackupsDays: 7
+  backupMethod: tar
+  compressMethod: gzip
+  persistence:
+    storageClass: local-path
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    backupDir:
+      enabled: true
+      Size: 30Gi

@@ -141,6 +141,25 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
 - Prometheus / Alertmanager have no authentication, so they are not exposed:
   `kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090`
 
+## Minecraft server
+
+Vanilla Java 1.21.11, world `friendly`, for the household on the LAN: connect to
+**192.168.2.240:25565** (Multiplayer → Add Server). Deployed by Argo CD
+(`clusters/homelab/apps/minecraft.yaml`, values in `platform/minecraft/values.yaml`),
+runs on mac2 under Pod Security "restricted". Nothing is opened on the router.
+
+- Version is pinned (`version`, image tag). Upgrade only after a backup; never downgrade.
+- The world and backup volumes carry `Prune=false,Delete=false`.
+- Backups: tar.gz every 6 hours (skipped when nobody played), kept 7 days, on a second
+  volume on mac2. They do not survive mac2's disk dying: refresh the Dropbox copy now and then.
+
+```bash
+kubectl -n minecraft get pods,svc,pvc
+kubectl -n minecraft logs deploy/minecraft -c minecraft --tail=50
+kubectl -n minecraft exec deploy/minecraft -c minecraft -- rcon-cli list            # who is online
+kubectl -n minecraft exec deploy/minecraft -c minecraft-mc-backup -- ls -lh /backups
+```
+
 ## Security notes
 
 - CI runs **only on GitHub-hosted runners**; no self-hosted runners on this public repo.
@@ -186,6 +205,7 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
 - [x] Phase 4 – Argo CD takes over (GitOps), `.lab`-constrained CA
 - [x] Phase 5 – mac2 joins as agent
 - [x] Rolling OS patching playbook
-- [ ] Off-node etcd backups + restore drill — *in progress*
+- [x] Off-node etcd backups + restore drill
+- [ ] Minecraft server (vanilla Java, LAN) — *in progress*
 - [ ] Phase 5b – Longhorn replicated storage
 - [ ] Phase 6 – real workloads (CronJobs for personal bots)
