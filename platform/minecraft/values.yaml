@@ -29,10 +29,10 @@ minecraftServer:
   # version can corrupt it. Upgrade only after a backup.
   version: "1.21.11"
   memory: 4096M
-  motd: "Friendly - homelab server"
-  # STEP 1 of the world import: start with a throwaway world.
-  # STEP 2: after copying the "friendly" folder in, change this to: friendly
-  worldSaveName: friendly
+  motd: "Friendly Diamonds - homelab server"
+  # Folder under /data that holds the world (imported from the Dropbox "friendly" world,
+  # fully downloaded first: Dropbox online-only placeholders do not copy).
+  worldSaveName: friendly-diamonds
   # onlineMode stays on (default): players need real Minecraft accounts. No whitelist.
 
   # LAN address from MetalLB (pinned by the annotation below), standard port.

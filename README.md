@@ -143,7 +143,7 @@ UIs (add `192.168.2.20 grafana.lab argocd.lab` to `/etc/hosts` on flux):
 
 ## Minecraft server
 
-Vanilla Java 1.21.11, world `friendly`, for the household on the LAN: connect to
+Vanilla Java 1.21.11, world `friendly-diamonds`, for the household on the LAN: connect to
 **192.168.2.240:25565** (Multiplayer → Add Server). Deployed by Argo CD
 (`clusters/homelab/apps/minecraft.yaml`, values in `platform/minecraft/values.yaml`),
 runs on mac2 under Pod Security "restricted". Nothing is opened on the router.
