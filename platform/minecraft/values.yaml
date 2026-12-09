@@ -31,7 +31,9 @@ minecraftServer:
   # History: imported on 1.21.11; upgraded to 26.4 (world converted, one-way).
   version: "26.4"
   memory: 4096M
-  motd: "Friendly Diamonds - homelab server"
+  # Server-list message. Plain text here; the image escapes it for server.properties.
+  # Section-sign colour codes: b = aqua, e = yellow.
+  motd: "§bJrs Minecraft Server: §eDiamonds!!!"
   # Folder under /data that holds the world (imported from the Dropbox "friendly" world,
   # fully downloaded first: Dropbox online-only placeholders do not copy).
   worldSaveName: friendly-diamonds
